@@ -13,6 +13,67 @@ import android.telecom.CallAudioState
 import android.telecom.InCallService
 import com.example.idialer.MainActivity
 import com.example.idialer.R
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+object ActiveCallHolder {
+    private val _currentCall = MutableStateFlow<Call?>(null)
+    val currentCall: StateFlow<Call?> = _currentCall.asStateFlow()
+
+    private val _callState = MutableStateFlow(Call.STATE_NEW)
+    val callState: StateFlow<Int> = _callState.asStateFlow()
+
+    private val _isMuted = MutableStateFlow(false)
+    val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
+
+    private val _isSpeaker = MutableStateFlow(false)
+    val isSpeaker: StateFlow<Boolean> = _isSpeaker.asStateFlow()
+
+    private val _isOnHold = MutableStateFlow(false)
+    val isOnHold: StateFlow<Boolean> = _isOnHold.asStateFlow()
+
+    fun setCall(call: Call?) {
+        _currentCall.value = call
+        _callState.value = call?.state ?: Call.STATE_DISCONNECTED
+        _isOnHold.value = (call?.state == Call.STATE_HOLDING)
+    }
+
+    fun updateState(state: Int) {
+        _callState.value = state
+        _isOnHold.value = (state == Call.STATE_HOLDING)
+    }
+
+    fun updateAudioState(muted: Boolean, speaker: Boolean) {
+        _isMuted.value = muted
+        _isSpeaker.value = speaker
+    }
+
+    fun answer() {
+        _currentCall.value?.answer(0)
+    }
+
+    fun disconnect() {
+        _currentCall.value?.disconnect()
+    }
+
+    fun toggleMute() {
+        IDialerInCallService.instance?.toggleMute()
+    }
+
+    fun toggleSpeaker() {
+        IDialerInCallService.instance?.toggleSpeaker()
+    }
+
+    fun toggleHold() {
+        val call = _currentCall.value ?: return
+        if (call.state == Call.STATE_HOLDING) {
+            call.unhold()
+        } else {
+            call.hold()
+        }
+    }
+}
 
 class IDialerInCallService : InCallService() {
 
@@ -29,6 +90,7 @@ class IDialerInCallService : InCallService() {
     private val callCallback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
             super.onStateChanged(call, state)
+            ActiveCallHolder.updateState(state)
             when (state) {
                 Call.STATE_DIALING,
                 Call.STATE_CONNECTING,
@@ -57,12 +119,14 @@ class IDialerInCallService : InCallService() {
     override fun onDestroy() {
         super.onDestroy()
         dismissCallNotification()
+        ActiveCallHolder.setCall(null)
         if (instance == this) instance = null
     }
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
         activeCall = call
+        ActiveCallHolder.setCall(call)
         call.registerCallback(callCallback)
 
         val callerName = call.details?.callerDisplayName.orEmpty()
@@ -90,6 +154,7 @@ class IDialerInCallService : InCallService() {
         call.unregisterCallback(callCallback)
         if (activeCall == call) {
             activeCall = calls.firstOrNull()
+            ActiveCallHolder.setCall(activeCall)
         }
         if (activeCall == null) {
             dismissCallNotification()
@@ -101,6 +166,7 @@ class IDialerInCallService : InCallService() {
         audioState ?: return
         isMuted = audioState.isMuted
         isSpeakerOn = (audioState.route == CallAudioState.ROUTE_SPEAKER)
+        ActiveCallHolder.updateAudioState(isMuted, isSpeakerOn)
 
         activeCall?.let { call ->
             showOrUpdateCallNotification(
@@ -175,7 +241,7 @@ class IDialerInCallService : InCallService() {
             .setImportant(true)
             .build()
 
-        val builder = Notification.Builder(this, CALL_CHANNEL_ID)
+        val notification = Notification.Builder(this, CALL_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentIntent(contentPendingIntent)
             .setOngoing(true)
@@ -199,11 +265,7 @@ class IDialerInCallService : InCallService() {
                     speakerPendingIntent
                 ).build()
             )
-
-        // Android 16+ / ColorOS 17 Live Alerts promotion
-        // Remove the >= 36 check if your compileSdk is 35 (from your Gradle flag)
-        // setRequestPromotedOngoing() requires compileSdk 36+.
-        val notification = builder.build()
+            .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
