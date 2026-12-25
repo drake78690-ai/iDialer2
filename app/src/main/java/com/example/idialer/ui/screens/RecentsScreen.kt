@@ -233,6 +233,11 @@ fun RecentsScreen(
                                 fontWeight = FontWeight.Normal
                             )
                             Text(
-                                text = when {
-                                    isMissed -> "Missed • ${item.number}"
-                                    isOutgoing -> "Outgoing • ${item
+                             text = when {
+                                 isMissed -> "Missed • ${item.number}"
+                                 isOutgoing -> "Outgoing • ${item.number}"
+                                 else -> "Incoming • ${item.number}"
+                             },
+                             color = IOSGrayText,
+                             fontSize = 13.sp
+                         )
