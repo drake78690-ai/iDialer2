@@ -6,8 +6,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.CallLog
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,7 +24,9 @@ import androidx.compose.material.icons.filled.CallReceived
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.*
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,7 +124,7 @@ private fun loadGroupedCallLogs(context: Context): List<GroupedCallLog> {
 fun RecentsScreen(
     glassIntensity: Float,
     onCall: (name: String, number: String) -> Unit,
-    onSimulateIncoming: (name: String, number: String) -> Unit
+    onOpenContactInfo: (name: String, number: String) -> Unit
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -132,24 +132,7 @@ fun RecentsScreen(
 
     var showMissedOnly by remember { mutableStateOf(false) }
     var callLogs by remember { mutableStateOf(emptyList<GroupedCallLog>()) }
-    var selectedInfo by remember { mutableStateOf<GroupedCallLog?>(null) }
     var refreshTick by remember { mutableIntStateOf(0) }
-
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        val info = selectedInfo
-        if (uri != null && info != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            IDialerStore.setContactPhoto(context, info.number, uri)
-            refreshTick++
-        }
-    }
 
     LaunchedEffect(refreshTick) {
         callLogs = loadGroupedCallLogs(context)
@@ -174,7 +157,7 @@ fun RecentsScreen(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.Start
         ) {
             Row(
                 modifier = Modifier
@@ -198,16 +181,6 @@ fun RecentsScreen(
                     }
                 }
             }
-
-            Text(
-                text = "Test Call",
-                color = IOSBlue,
-                fontSize = 14.sp,
-                modifier = Modifier.clickable {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSimulateIncoming("Test Caller", "+91 98765 43210")
-                }
-            )
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -360,13 +333,13 @@ fun RecentsScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Icon(
                                 imageVector = Icons.Default.Info,
-                                contentDescription = "Info",
+                                contentDescription = "Contact Info",
                                 tint = IOSBlue,
                                 modifier = Modifier
                                     .size(22.dp)
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selectedInfo = item
+                                        onOpenContactInfo(item.name, item.number)
                                     }
                             )
                         }
@@ -375,82 +348,5 @@ fun RecentsScreen(
                 }
             }
         }
-    }
-
-    // Frosted-Glass Contact Card Dialog (Info ⓘ button)
-    selectedInfo?.let { info ->
-        val blocked = IDialerStore.isBlocked(context, info.number)
-        var notes by remember(info.number) {
-            mutableStateOf(
-                context.getSharedPreferences("idialer_prefs", Context.MODE_PRIVATE)
-                    .getString("note_${IDialerStore.normalizeNumber(info.number)}", "") ?: ""
-            )
-        }
-
-        AlertDialog(
-            containerColor = Color(0xEB1C1C1E),
-            onDismissRequest = { selectedInfo = null },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ContactPhotoOrMonogram(name = info.name, number = info.number, sizeDp = 44)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(info.name, color = IOSWhite, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text(info.number, color = IOSGrayText, fontSize = 13.sp)
-                    }
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Recent calls grouped: ${info.count}  •  Status: ${if (blocked) "Blocked" else "Allowed"}",
-                        color = IOSGrayText,
-                        fontSize = 13.sp
-                    )
-                    OutlinedTextField(
-                        value = notes,
-                        onValueChange = {
-                            notes = it
-                            context.getSharedPreferences("idialer_prefs", Context.MODE_PRIVATE)
-                                .edit()
-                                .putString("note_${IDialerStore.normalizeNumber(info.number)}", it)
-                                .apply()
-                        },
-                        label = { Text("Notes", color = IOSGrayText) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = IOSWhite,
-                            unfocusedTextColor = IOSWhite,
-                            focusedBorderColor = IOSBlue,
-                            unfocusedBorderColor = Color(0x44FFFFFF)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    TextButton(
-                        onClick = { photoPicker.launch(arrayOf("image/*")) },
-                        modifier = Modifier.align(Alignment.Start)
-                    ) {
-                        Text("Change Contact Poster Photo", color = IOSBlue)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    IDialerStore.toggleBlock(context, info.number)
-                    refreshTick++
-                    selectedInfo = null
-                }) {
-                    Text(
-                        text = if (blocked) "Unblock Caller" else "Block Caller",
-                        color = if (blocked) IOSGreen else IOSRed
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { selectedInfo = null }) {
-                    Text("Close", color = IOSBlue)
-                }
-            }
-        )
     }
 }
