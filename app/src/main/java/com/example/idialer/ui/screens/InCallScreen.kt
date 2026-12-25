@@ -2,6 +2,7 @@ package com.example.idialer.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.telecom.Call
 import android.telecom.VideoProfile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,13 +13,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.example.idialer.service.ActiveCallHolder
 import com.example.idialer.ui.components.MonogramAvatar
 import com.example.idialer.ui.theme.*
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -46,10 +48,42 @@ fun InCallScreen(
     onEndCall: () -> Unit
 ) {
     val context = LocalContext.current
+    val callState by ActiveCallHolder.callState.collectAsState()
+
     var answered by remember { mutableStateOf(!isIncoming) }
     var muted by remember { mutableStateOf(false) }
     var speaker by remember { mutableStateOf(false) }
     var aiTranslateOn by remember { mutableStateOf(false) }
+    var elapsedSeconds by remember { mutableIntStateOf(0) }
+
+    // Automatically close the call screen when the remote side hangs up
+    LaunchedEffect(callState) {
+        if (callState == Call.STATE_DISCONNECTED && ActiveCallHolder.currentCall == null) {
+            onEndCall()
+        } else if (callState == Call.STATE_ACTIVE) {
+            answered = true
+        }
+    }
+
+    // Real ticking call timer once the call is active
+    LaunchedEffect(answered, callState) {
+        if (answered && (callState == Call.STATE_ACTIVE || ActiveCallHolder.currentCall == null)) {
+            while (true) {
+                delay(1000L)
+                elapsedSeconds++
+            }
+        }
+    }
+
+    val statusText = when {
+        !answered -> callerNumber
+        callState == Call.STATE_DIALING || callState == Call.STATE_CONNECTING -> "Calling…"
+        else -> {
+            val mins = elapsedSeconds / 60
+            val secs = elapsedSeconds % 60
+            String.format("%02d:%02d", mins, secs)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -71,7 +105,7 @@ fun InCallScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = if (!answered) callerNumber else "00:12 • Active",
+                text = statusText,
                 color = Color(0xFFD1D1D6),
                 fontSize = 17.sp
             )
@@ -182,13 +216,19 @@ fun InCallScreen(
                         icon = Icons.Default.MicOff,
                         label = "Mute",
                         active = muted,
-                        onClick = { muted = !muted }
+                        onClick = {
+                            muted = !muted
+                            ActiveCallHolder.setMuted(muted)
+                        }
                     )
                     CallActionButton(
-                        icon = Icons.Default.VolumeUp,
+                        icon = Icons.AutoMirrored.Filled.VolumeUp,
                         label = "Speaker",
                         active = speaker,
-                        onClick = { speaker = !speaker }
+                        onClick = {
+                            speaker = !speaker
+                            ActiveCallHolder.setSpeaker(speaker)
+                        }
                     )
                     CallActionButton(
                         icon = Icons.Default.Translate,
