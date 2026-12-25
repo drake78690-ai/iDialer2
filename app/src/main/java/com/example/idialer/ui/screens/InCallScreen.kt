@@ -18,7 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.AddCall
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
@@ -228,7 +228,7 @@ fun InCallScreen(
                                 }
                             )
                             GlassActionButton(
-                                icon = Icons.Default.AddCall,
+                                icon = Icons.Default.PersonAdd,
                                 label = "Add Call",
                                 active = false,
                                 enabled = true,
