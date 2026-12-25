@@ -1,5 +1,6 @@
 package com.example.idialer.ui.screens
 
+import com.example.idialer.ui.components.CachedContactAvatar
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
