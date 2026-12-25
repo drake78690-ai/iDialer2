@@ -13,17 +13,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -53,6 +51,7 @@ import com.example.idialer.ui.screens.KeypadScreen
 import com.example.idialer.ui.screens.RecentsScreen
 import com.example.idialer.ui.screens.SettingsScreen
 import com.example.idialer.ui.theme.*
+import kotlinx.coroutines.launch
 
 private enum class DialerTab(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     Keypad("Keypad", Icons.Default.Dialpad),
@@ -70,6 +69,7 @@ class MainActivity : ComponentActivity() {
 
     private val incomingCallState = mutableStateOf<ActiveCallState?>(null)
 
+    @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -115,7 +115,9 @@ class MainActivity : ComponentActivity() {
 
             IDialerTheme {
                 val haptic = LocalHapticFeedback.current
-                var currentTab by remember { mutableStateOf(DialerTab.Keypad) }
+                val pagerState = rememberPagerState(initialPage = 0, pageCount = { DialerTab.entries.size })
+                val scope = rememberCoroutineScope()
+
                 var activeCall by incomingCallState
                 var glassIntensity by remember { mutableFloatStateOf(IDialerStore.getGlassIntensity(context)) }
                 var showSettings by remember { mutableStateOf(false) }
@@ -130,7 +132,7 @@ class MainActivity : ComponentActivity() {
                         glassIntensity = glassIntensity,
                         onAddCall = {
                             activeCall = null
-                            currentTab = DialerTab.Keypad
+                            scope.launch { pagerState.animateScrollToPage(0) }
                         },
                         onEndCall = { activeCall = null }
                     )
@@ -162,26 +164,23 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     else -> {
-                        val rootBg = if (isDark) IOSBlack else Color(0xFFF2F2F7)
+                        val rootBg = if (isDark) Color.Black else Color(0xFFF2F2F7)
                         Box(modifier = Modifier.fillMaxSize().background(rootBg)) {
-                            AnimatedContent(
-                                targetState = currentTab,
-                                transitionSpec = {
-                                    val forward = targetState.ordinal >= initialState.ordinal
-                                    (fadeIn() + slideInHorizontally { if (forward) it / 6 else -it / 6 }) togetherWith
-                                        (fadeOut() + slideOutHorizontally { if (forward) -it / 6 else it / 6 })
-                                },
-                                label = "tab_transition"
-                            ) { tab ->
-                                when (tab) {
-                                   DialerTab.Keypad -> KeypadScreen(
-    onPlaceCall = { num ->
-        placeRealCall(
-            IDialerStore.lookupContactName(context, num) ?: num,
-            num
-        )
-    }
-)
+                            // Smooth Swipeable Horizontal Pager across Keypad, Recents, and Contacts
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier.fillMaxSize()
+                            ) { page ->
+                                when (DialerTab.entries[page]) {
+                                    DialerTab.Keypad -> KeypadScreen(
+                                        glassIntensity = glassIntensity,
+                                        onPlaceCall = { num ->
+                                            placeRealCall(
+                                                IDialerStore.lookupContactName(context, num) ?: num,
+                                                num
+                                            )
+                                        }
+                                    )
                                     DialerTab.Recents -> RecentsScreen(
                                         glassIntensity = glassIntensity,
                                         onCall = { name, num -> placeRealCall(name, num) },
@@ -202,7 +201,7 @@ class MainActivity : ComponentActivity() {
                                     .size(38.dp)
                                     .clip(CircleShape)
                                     .background((if (isDark) Color.White else Color.Black).copy(alpha = 0.14f * glassIntensity))
-                                    .border(0.7.dp, Color.White.copy(alpha = 0.25f * glassIntensity), CircleShape)
+                                    .border(0.7.dp, Color.White.copy(alpha = 0.28f * glassIntensity), CircleShape)
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         showSettings = true
@@ -217,52 +216,62 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
-                            // Floating Frosted-Glass Bottom Navigation Pill
+                            // Compact 3-Tab Floating Frosted-Glass Pill Bar
                             Row(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .navigationBarsPadding()
-                                    .padding(horizontal = 24.dp, vertical = 18.dp)
+                                    .padding(horizontal = 36.dp, vertical = 14.dp)
                                     .fillMaxWidth()
-                                    .height(64.dp)
-                                    .clip(RoundedCornerShape(32.dp))
+                                    .height(58.dp)
+                                    .clip(RoundedCornerShape(30.dp))
                                     .background(
-                                        (if (isDark) Color(0xFF1C1C1E) else Color.White)
-                                            .copy(alpha = (0.45f + 0.42f * glassIntensity).coerceIn(0.4f, 0.92f))
+                                        (if (isDark) Color(0xFF141416) else Color.White)
+                                            .copy(alpha = (0.58f + 0.30f * glassIntensity).coerceIn(0.50f, 0.90f))
                                     )
                                     .border(
-                                        0.8.dp,
-                                        Color.White.copy(alpha = (0.18f + 0.22f * glassIntensity).coerceIn(0.1f, 0.45f)),
-                                        RoundedCornerShape(32.dp)
+                                        0.9.dp,
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = (0.34f + 0.28f * glassIntensity).coerceIn(0.20f, 0.65f)),
+                                                Color.White.copy(alpha = 0.08f),
+                                                Color.White.copy(alpha = 0.22f)
+                                            )
+                                        ),
+                                        RoundedCornerShape(30.dp)
                                     )
-                                    .padding(horizontal = 8.dp),
+                                    .padding(horizontal = 6.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceEvenly
                             ) {
-                                DialerTab.entries.forEach { tab ->
-                                    val selected = currentTab == tab
+                                DialerTab.entries.forEachIndexed { index, tab ->
+                                    val selected = pagerState.currentPage == index
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
+                                            .fillMaxHeight()
                                             .clip(RoundedCornerShape(24.dp))
-                                            .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                                            .background(
+                                                if (selected) Color.White.copy(alpha = 0.14f)
+                                                else Color.Transparent
+                                            )
                                             .clickable {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                currentTab = tab
-                                            }
-                                            .padding(vertical = 8.dp),
+                                                scope.launch { pagerState.animateScrollToPage(index) }
+                                            },
+                                        verticalArrangement = Arrangement.Center,
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         Icon(
                                             tab.icon,
                                             tab.label,
-                                            tint = if (selected) IOSBlue else IOSGrayText,
-                                            modifier = Modifier.size(22.dp)
+                                            tint = if (selected) IOSBlue else Color(0xFFD1D1D6),
+                                            modifier = Modifier.size(20.dp)
                                         )
                                         Text(
                                             tab.label,
-                                            color = if (selected) IOSBlue else IOSGrayText,
-                                            fontSize = 11.sp,
+                                            color = if (selected) IOSBlue else Color(0xFFD1D1D6),
+                                            fontSize = 10.sp,
                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                         )
                                     }
