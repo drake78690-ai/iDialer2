@@ -174,15 +174,14 @@ class MainActivity : ComponentActivity() {
                                 label = "tab_transition"
                             ) { tab ->
                                 when (tab) {
-                                    DialerTab.Keypad -> KeypadScreen(
-                                        glassIntensity = glassIntensity,
-                                        onPlaceCall = { num ->
-                                            placeRealCall(
-                                                IDialerStore.lookupContactName(context, num) ?: num,
-                                                num
-                                            )
-                                        }
-                                    )
+                                   DialerTab.Keypad -> KeypadScreen(
+    onPlaceCall = { num ->
+        placeRealCall(
+            IDialerStore.lookupContactName(context, num) ?: num,
+            num
+        )
+    }
+)
                                     DialerTab.Recents -> RecentsScreen(
                                         glassIntensity = glassIntensity,
                                         onCall = { name, num -> placeRealCall(name, num) },
