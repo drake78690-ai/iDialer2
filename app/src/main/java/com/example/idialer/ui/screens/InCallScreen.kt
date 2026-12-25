@@ -158,7 +158,7 @@ fun InCallScreen(
                 Text(statusText, color = Color(0xCCFFFFFF), fontSize = 18.sp)
                 Spacer(modifier = Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ContactPhotoOrMonogram(name = callerName, number = callerNumber, sizeDp = 46)
+                    CachedContactAvatar(name = callerName, number = callerNumber, sizeDp = 46)
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
                         text = if (showKeypadOverlay && dtmfDigits.isNotEmpty()) dtmfDigits else callerName,
