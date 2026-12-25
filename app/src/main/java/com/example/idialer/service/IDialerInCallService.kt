@@ -1,196 +1,204 @@
 package com.example.idialer.service
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.Context
+import android.app.Person
 import android.content.Intent
-import android.media.Ringtone
-import android.media.RingtoneManager
-import android.net.Uri
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
-import androidx.core.app.NotificationCompat
 import com.example.idialer.MainActivity
-import com.example.idialer.data.IDialerStore
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-
-object ActiveCallHolder {
-    var service: IDialerInCallService? = null
-    var currentCall: Call? = null
-
-    private val _callState = MutableStateFlow(Call.STATE_NEW)
-    val callState: StateFlow<Int> = _callState
-
-    private val _callerNumber = MutableStateFlow("")
-    val callerNumber: StateFlow<String> = _callerNumber
-
-    private val _callerName = MutableStateFlow("")
-    val callerName: StateFlow<String> = _callerName
-
-    private val _isIncoming = MutableStateFlow(false)
-    val isIncoming: StateFlow<Boolean> = _isIncoming
-
-    fun updateState(state: Int) {
-        _callState.value = state
-    }
-
-    fun updateCallInfo(name: String, number: String, incoming: Boolean) {
-        _callerName.value = name
-        _callerNumber.value = number
-        _isIncoming.value = incoming
-    }
-
-    fun setMuted(muted: Boolean) {
-        service?.setMuted(muted)
-    }
-
-    fun setSpeaker(enabled: Boolean) {
-        val route = if (enabled) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE
-        service?.setAudioRoute(route)
-    }
-}
+import com.example.idialer.R
 
 class IDialerInCallService : InCallService() {
 
-    private var wasAnswered = false
-    private var customRingtone: Ringtone? = null
+    companion object {
+        var instance: IDialerInCallService? = null
+        private const val CALL_CHANNEL_ID = "idialer_active_calls"
+        private const val CALL_NOTIFICATION_ID = 1001
+    }
+
+    private var activeCall: Call? = null
+    private var isMuted = false
+    private var isSpeakerOn = false
 
     private val callCallback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
-            if (state == Call.STATE_ACTIVE) {
-                wasAnswered = true
-                stopCustomRingtone()
-            } else if (state == Call.STATE_DISCONNECTED) {
-                stopCustomRingtone()
+            super.onStateChanged(call, state)
+            when (state) {
+                Call.STATE_DIALING,
+                Call.STATE_CONNECTING,
+                Call.STATE_ACTIVE,
+                Call.STATE_HOLDING -> {
+                    showOrUpdateCallNotification(
+                        callerName = call.details?.callerDisplayName.orEmpty(),
+                        callerNumber = call.details?.handle?.schemeSpecificPart.orEmpty(),
+                        callStartMillis = call.details?.connectTimeMillis?.takeIf { it > 0 }
+                            ?: System.currentTimeMillis()
+                    )
+                }
+                Call.STATE_DISCONNECTED -> {
+                    dismissCallNotification()
+                }
             }
-            ActiveCallHolder.updateState(state)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
-        ActiveCallHolder.service = this
-        ensureNotificationChannel()
+        instance = this
+        createCallNotificationChannel()
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        stopCustomRingtone()
-        if (ActiveCallHolder.service == this) ActiveCallHolder.service = null
+        dismissCallNotification()
+        if (instance == this) instance = null
     }
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
-        wasAnswered = false
-        val number = call.details?.handle?.schemeSpecificPart ?: "Unknown"
-        val incoming = call.state == Call.STATE_RINGING
-        val displayName = IDialerStore.lookupContactName(this, number) ?: number
-
-        // Auto-reject blocked / blacklisted calls & post notification
-        if (incoming && IDialerStore.isBlocked(this, number)) {
-            call.reject(false, null)
-            postNotification(
-                id = (System.currentTimeMillis() and 0x7FFF).toInt(),
-                title = "Blocked Call",
-                body = "Rejected call from $displayName"
-            )
-            return
-        }
-
-        ActiveCallHolder.currentCall = call
+        activeCall = call
         call.registerCallback(callCallback)
-        ActiveCallHolder.updateCallInfo(displayName, number, incoming)
-        ActiveCallHolder.updateState(call.state)
 
-        if (incoming) {
-            postNotification(
-                id = 1001,
-                title = "Incoming Call",
-                body = displayName
-            )
-            // Play specific contact ringtone if configured
-            val customUri = IDialerStore.getContactRingtone(this, number)
-            if (customUri != null) {
-                runCatching {
-                    stopCustomRingtone()
-                    customRingtone = RingtoneManager.getRingtone(this, Uri.parse(customUri))
-                    customRingtone?.play()
-                }
-            }
+        val callerName = call.details?.callerDisplayName.orEmpty()
+        val callerNumber = call.details?.handle?.schemeSpecificPart.orEmpty()
+        val startMillis = call.details?.connectTimeMillis?.takeIf { it > 0 }
+            ?: System.currentTimeMillis()
+
+        // Show ongoing notification immediately for active/dialing calls
+        if (call.state != Call.STATE_DISCONNECTED) {
+            showOrUpdateCallNotification(callerName, callerNumber, startMillis)
         }
 
+        // Bring MainActivity / InCallScreen to the front
         val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra("show_call_screen", true)
-            putExtra("caller_name", displayName)
-            putExtra("caller_number", number)
-            putExtra("is_incoming", incoming)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            putExtra("open_in_call", true)
         }
         startActivity(intent)
     }
 
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
-        stopCustomRingtone()
         call.unregisterCallback(callCallback)
+        if (activeCall == call) {
+            activeCall = calls.firstOrNull()
+        }
+        if (activeCall == null) {
+            dismissCallNotification()
+        }
+    }
 
-        val number = call.details?.handle?.schemeSpecificPart ?: "Unknown"
-        val displayName = IDialerStore.lookupContactName(this, number) ?: number
-        val wasIncoming = ActiveCallHolder.isIncoming.value
+    override fun onCallAudioStateChanged(audioState: CallAudioState?) {
+        super.onCallAudioStateChanged(audioState)
+        audioState ?: return
+        isMuted = audioState.isMuted
+        isSpeakerOn = (audioState.route == CallAudioState.ROUTE_SPEAKER)
 
-        if (wasIncoming && !wasAnswered) {
-            postNotification(
-                id = (System.currentTimeMillis() and 0x7FFF).toInt(),
-                title = "Missed Call",
-                body = "Missed call from $displayName"
+        activeCall?.let { call ->
+            showOrUpdateCallNotification(
+                callerName = call.details?.callerDisplayName.orEmpty(),
+                callerNumber = call.details?.handle?.schemeSpecificPart.orEmpty(),
+                callStartMillis = call.details?.connectTimeMillis?.takeIf { it > 0 }
+                    ?: System.currentTimeMillis()
             )
         }
+    }
 
-        if (ActiveCallHolder.currentCall == call) {
-            ActiveCallHolder.currentCall = null
-            ActiveCallHolder.updateState(Call.STATE_DISCONNECTED)
+    private fun createCallNotificationChannel() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            CALL_CHANNEL_ID,
+            "Active Calls",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Shows ongoing and incoming call alerts"
+            setSound(null, null)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
+        manager.createNotificationChannel(channel)
     }
 
-    private fun stopCustomRingtone() {
-        runCatching { customRingtone?.stop() }
-        customRingtone = null
-    }
-
-    private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channel = NotificationChannel(
-                "idialer_calls",
-                "iDialer Call Alerts",
-                NotificationManager.IMPORTANCE_HIGH
-            )
-            nm.createNotificationChannel(channel)
+    fun showOrUpdateCallNotification(
+        callerName: String,
+        callerNumber: String,
+        callStartMillis: Long
+    ) {
+        val openCallIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            putExtra("open_in_call", true)
         }
-    }
-
-    private fun postNotification(id: Int, title: String, body: String) {
-        ensureNotificationChannel()
-        val intent = Intent(this, MainActivity::class.java)
-        val pi = PendingIntent.getActivity(
+        val contentPendingIntent = PendingIntent.getActivity(
             this,
-            id,
-            intent,
+            0,
+            openCallIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notif = NotificationCompat.Builder(this, "idialer_calls")
-            .setSmallIcon(android.R.drawable.sym_call_incoming)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(pi)
+
+        val hangUpPendingIntent = PendingIntent.getBroadcast(
+            this,
+            1,
+            Intent(this, CallNotificationReceiver::class.java).apply {
+                action = CallNotificationReceiver.ACTION_HANG_UP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val mutePendingIntent = PendingIntent.getBroadcast(
+            this,
+            2,
+            Intent(this, CallNotificationReceiver::class.java).apply {
+                action = CallNotificationReceiver.ACTION_TOGGLE_MUTE
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val speakerPendingIntent = PendingIntent.getBroadcast(
+            this,
+            3,
+            Intent(this, CallNotificationReceiver::class.java).apply {
+                action = CallNotificationReceiver.ACTION_TOGGLE_SPEAKER
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val displayName = callerName.ifBlank { callerNumber.ifBlank { "Unknown" } }
+        val callerPerson = Person.Builder()
+            .setName(displayName)
+            .setImportant(true)
             .build()
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(id, notif)
-    }
-}
+
+        val builder = Notification.Builder(this, CALL_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentIntent(contentPendingIntent)
+            .setOngoing(true)
+            .setCategory(Notification.CATEGORY_CALL)
+            .setUsesChronometer(true)
+            .setWhen(callStartMillis)
+            .setShowWhen(true)
+            .setStyle(Notification.CallStyle.forOngoingCall(callerPerson, hangUpPendingIntent))
+            .addPerson(callerPerson)
+            .addAction(
+                Notification.Action.Builder(
+                    null,
+                    if (isMuted) "Unmute" else "Mute",
+                    mutePendingIntent
+                ).build()
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    null,
+                    if (isSpeakerOn) "Earpiece" else "Speaker",
+                    speakerPendingIntent
+                ).build()
+            )
+
+        // Android 16+ / ColorOS 17 Live Alerts promotion
+        if (Build.VERSION.SDK_INT >=
