@@ -18,9 +18,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 object ActiveCallHolder {
-    private val _currentCall = MutableStateFlow<Call?>(null)
-    val currentCall: StateFlow<Call?> = _currentCall.asStateFlow()
-
     private val _callState = MutableStateFlow(Call.STATE_NEW)
     val callState: StateFlow<Int> = _callState.asStateFlow()
 
@@ -33,8 +30,11 @@ object ActiveCallHolder {
     private val _isOnHold = MutableStateFlow(false)
     val isOnHold: StateFlow<Boolean> = _isOnHold.asStateFlow()
 
+    var currentCall: Call? = null
+        private set
+
     fun setCall(call: Call?) {
-        _currentCall.value = call
+        currentCall = call
         _callState.value = call?.state ?: Call.STATE_DISCONNECTED
         _isOnHold.value = (call?.state == Call.STATE_HOLDING)
     }
@@ -50,11 +50,21 @@ object ActiveCallHolder {
     }
 
     fun answer() {
-        _currentCall.value?.answer(0)
+        currentCall?.answer(0)
     }
 
     fun disconnect() {
-        _currentCall.value?.disconnect()
+        currentCall?.disconnect()
+    }
+
+    fun setMuted(muted: Boolean) {
+        _isMuted.value = muted
+        IDialerInCallService.instance?.setCallMuted(muted)
+    }
+
+    fun setSpeaker(enabled: Boolean) {
+        _isSpeaker.value = enabled
+        IDialerInCallService.instance?.setCallSpeaker(enabled)
     }
 
     fun toggleMute() {
@@ -66,7 +76,7 @@ object ActiveCallHolder {
     }
 
     fun toggleHold() {
-        val call = _currentCall.value ?: return
+        val call = currentCall ?: return
         if (call.state == Call.STATE_HOLDING) {
             call.unhold()
         } else {
@@ -289,15 +299,23 @@ class IDialerInCallService : InCallService() {
         dismissCallNotification()
     }
 
+    fun setCallMuted(muted: Boolean) {
+        isMuted = muted
+        setMuted(muted)
+    }
+
+    fun setCallSpeaker(enabled: Boolean) {
+        isSpeakerOn = enabled
+        setAudioRoute(
+            if (enabled) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE
+        )
+    }
+
     fun toggleMute() {
-        isMuted = !isMuted
-        setMuted(isMuted)
+        setCallMuted(!isMuted)
     }
 
     fun toggleSpeaker() {
-        isSpeakerOn = !isSpeakerOn
-        setAudioRoute(
-            if (isSpeakerOn) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE
-        )
+        setCallSpeaker(!isSpeakerOn)
     }
 }
