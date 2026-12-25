@@ -24,9 +24,11 @@ import androidx.compose.material.icons.filled.CallReceived
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +44,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.idialer.data.IDialerStore
-import com.example.idialer.ui.theme.*
+import com.example.idialer.ui.components.CachedContactAvatar
+import com.example.idialer.ui.theme.IOSBlue
+import com.example.idialer.ui.theme.IOSGrayText
+import com.example.idialer.ui.theme.IOSRed
+import com.example.idialer.ui.theme.IOSWhite
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -54,6 +60,7 @@ data class GroupedCallLog(
     val number: String,
     val type: Int,
     val count: Int,
+    val dateMillis: Long,
     val formattedTime: String
 )
 
@@ -77,16 +84,8 @@ private fun loadGroupedCallLogs(context: Context): List<GroupedCallLog> {
     val raw = mutableListOf<GroupedCallLog>()
     val cursor = context.contentResolver.query(
         CallLog.Calls.CONTENT_URI,
-        arrayOf(
-            CallLog.Calls._ID,
-            CallLog.Calls.CACHED_NAME,
-            CallLog.Calls.NUMBER,
-            CallLog.Calls.TYPE,
-            CallLog.Calls.DATE
-        ),
-        null,
-        null,
-        "${CallLog.Calls.DATE} DESC"
+        arrayOf(CallLog.Calls._ID, CallLog.Calls.CACHED_NAME, CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DATE),
+        null, null, "${CallLog.Calls.DATE} DESC"
     )
 
     cursor?.use {
@@ -101,7 +100,7 @@ private fun loadGroupedCallLogs(context: Context): List<GroupedCallLog> {
             val id = it.getString(idIdx).orEmpty()
             val number = it.getString(numIdx)?.trim().orEmpty().ifEmpty { "Unknown" }
             val cached = it.getString(nameIdx)?.trim().orEmpty()
-            val name = cached.ifEmpty { number }
+            val name = IDialerStore.getNameOverride(context, number) ?: cached.ifEmpty { number }
             val type = it.getInt(typeIdx)
             val date = it.getLong(dateIdx)
 
@@ -112,7 +111,7 @@ private fun loadGroupedCallLogs(context: Context): List<GroupedCallLog> {
             ) {
                 raw[raw.lastIndex] = last.copy(count = last.count + 1)
             } else {
-                raw.add(GroupedCallLog(id, name, number, type, 1, formatCallTime(date)))
+                raw.add(GroupedCallLog(id, name, number, type, 1, date, formatCallTime(date)))
             }
             limit++
         }
@@ -122,9 +121,11 @@ private fun loadGroupedCallLogs(context: Context): List<GroupedCallLog> {
 
 @Composable
 fun RecentsScreen(
-    glassIntensity: Float,
+    isDark: Boolean = true,
+    glassIntensity: Float = 0.55f,
     onCall: (name: String, number: String) -> Unit,
-    onOpenContactInfo: (name: String, number: String) -> Unit
+    onOpenContactInfo: (name: String, number: String) -> Unit,
+    onMissedCountChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -132,32 +133,41 @@ fun RecentsScreen(
 
     var showMissedOnly by remember { mutableStateOf(false) }
     var callLogs by remember { mutableStateOf(emptyList<GroupedCallLog>()) }
+    var blockedSet by remember { mutableStateOf(IDialerStore.getBlockedNumbers(context)) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var pendingBlock by remember { mutableStateOf<GroupedCallLog?>(null) }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(refreshTick) {
-        callLogs = loadGroupedCallLogs(context)
+        val loaded = loadGroupedCallLogs(context)
+        callLogs = loaded
+        blockedSet = IDialerStore.getBlockedNumbers(context)
+        val lastSeen = IDialerStore.getMissedSeenTimestamp(context)
+        onMissedCountChanged(loaded.any { it.type == CallLog.Calls.MISSED_TYPE && it.dateMillis > lastSeen })
     }
 
     val displayed = remember(callLogs, showMissedOnly) {
-        if (showMissedOnly) callLogs.filter { it.type == CallLog.Calls.MISSED_TYPE }
-        else callLogs
+        if (showMissedOnly) callLogs.filter { it.type == CallLog.Calls.MISSED_TYPE } else callLogs
     }
 
-    val glassFill = Color.White.copy(alpha = (0.12f * glassIntensity).coerceIn(0.05f, 0.25f))
-    val glassBorder = Color.White.copy(alpha = (0.25f * glassIntensity).coerceIn(0.08f, 0.4f))
+    val bg = if (isDark) Color.Black else Color(0xFFF2F2F7)
+    val textPrimary = if (isDark) IOSWhite else Color(0xFF1C1C1E)
+    val dividerCol = if (isDark) Color(0xFF1C1C1E) else Color(0xFFDCDCE1)
+    val glassFill = (if (isDark) Color.White else Color.Black).copy(alpha = (0.12f * glassIntensity).coerceIn(0.05f, 0.22f))
+    val glassBorder = (if (isDark) Color.White else Color.Black).copy(alpha = (0.20f * glassIntensity).coerceIn(0.06f, 0.35f))
     val maxSwipePx = with(density) { 186.dp.toPx() }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(IOSBlack)
+            .background(bg)
             .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 16.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(end = 44.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Start
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 modifier = Modifier
@@ -170,126 +180,100 @@ fun RecentsScreen(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (showMissedOnly == missedTab) IOSButton else Color.Transparent)
+                            .background(if (showMissedOnly == missedTab) (if (isDark) Color(0xFF2C2C2E) else Color.White) else Color.Transparent)
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 showMissedOnly = missedTab
                             }
                             .padding(horizontal = 16.dp, vertical = 6.dp)
                     ) {
-                        Text(label, color = IOSWhite, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(label, color = textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                 }
+            }
+            if (callLogs.isNotEmpty()) {
+                Text(
+                    text = "Clear",
+                    color = IOSRed,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showClearConfirm = true
+                    }
+                )
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-        Text("Recents", color = IOSWhite, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+        Text("Recents", color = textPrimary, fontSize = 32.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(8.dp))
 
         if (displayed.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = if (showMissedOnly) "No missed calls." else "No recent calls found.",
-                    color = IOSGrayText,
-                    fontSize = 14.sp
-                )
+                Text(if (showMissedOnly) "No missed calls." else "No recent calls found.", color = IOSGrayText, fontSize = 14.sp)
             }
         } else {
             LazyColumn(contentPadding = PaddingValues(bottom = 110.dp)) {
-                items(displayed, key = { "${it.id}_$refreshTick" }) { item ->
+                items(displayed, key = { it.id }) { item ->
                     val isMissed = item.type == CallLog.Calls.MISSED_TYPE
                     val isOutgoing = item.type == CallLog.Calls.OUTGOING_TYPE
-                    val blocked = IDialerStore.isBlocked(context, item.number)
-                    var offsetX by remember { mutableFloatStateOf(0f) }
+                    val blocked = IDialerStore.isBlockedInSet(blockedSet, item.number)
+                    var offsetX by remember(item.id) { mutableFloatStateOf(0f) }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                    ) {
-                        // Swipe-revealed actions behind row (Message | Block | Delete)
+                    Box(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                         Row(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .fillMaxHeight()
-                                .width(186.dp),
+                            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(186.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .background(IOSBlue)
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        offsetX = 0f
-                                        runCatching {
-                                            context.startActivity(
-                                                Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${item.number}"))
-                                            )
-                                        }
-                                    },
+                                modifier = Modifier.weight(1f).fillMaxHeight().background(IOSBlue).clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    offsetX = 0f
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${item.number}"))) }
+                                },
                                 contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.ChatBubble, "Message", tint = IOSWhite, modifier = Modifier.size(18.dp))
-                            }
+                            ) { Icon(Icons.Default.ChatBubble, "Message", tint = IOSWhite, modifier = Modifier.size(18.dp)) }
+
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .background(Color(0xFF48484A))
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        IDialerStore.toggleBlock(context, item.number)
-                                        offsetX = 0f
-                                        refreshTick++
-                                    },
+                                modifier = Modifier.weight(1f).fillMaxHeight().background(Color(0xFF48484A)).clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    offsetX = 0f
+                                    if (blocked) {
+                                        IDialerStore.setBlocked(context, item.number, false)
+                                        blockedSet = IDialerStore.getBlockedNumbers(context)
+                                    } else {
+                                        pendingBlock = item
+                                    }
+                                },
                                 contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Block, "Block", tint = IOSWhite, modifier = Modifier.size(18.dp))
-                            }
+                            ) { Icon(Icons.Default.Block, "Block", tint = IOSWhite, modifier = Modifier.size(18.dp)) }
+
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .background(IOSRed)
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        runCatching {
-                                            context.contentResolver.delete(
-                                                CallLog.Calls.CONTENT_URI,
-                                                "${CallLog.Calls._ID} = ?",
-                                                arrayOf(item.id)
-                                            )
-                                        }
-                                        callLogs = callLogs.filterNot { it.id == item.id }
-                                    },
+                                modifier = Modifier.weight(1f).fillMaxHeight().background(IOSRed).clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    runCatching {
+                                        context.contentResolver.delete(CallLog.Calls.CONTENT_URI, "${CallLog.Calls._ID} = ?", arrayOf(item.id))
+                                    }
+                                    callLogs = callLogs.filterNot { it.id == item.id }
+                                },
                                 contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Delete, "Delete", tint = IOSWhite, modifier = Modifier.size(18.dp))
-                            }
+                            ) { Icon(Icons.Default.Delete, "Delete", tint = IOSWhite, modifier = Modifier.size(18.dp)) }
                         }
 
-                        // Foreground call log row
                         Row(
                             modifier = Modifier
                                 .offset { IntOffset(offsetX.roundToInt(), 0) }
                                 .fillMaxWidth()
-                                .background(IOSBlack)
+                                .background(bg)
                                 .draggable(
                                     orientation = Orientation.Horizontal,
-                                    state = rememberDraggableState { delta ->
-                                        offsetX = (offsetX + delta).coerceIn(-maxSwipePx, 0f)
-                                    },
-                                    onDragStopped = {
-                                        offsetX = if (offsetX < -maxSwipePx * 0.35f) -maxSwipePx else 0f
-                                    }
+                                    state = rememberDraggableState { delta -> offsetX = (offsetX + delta).coerceIn(-maxSwipePx, 0f) },
+                                    onDragStopped = { offsetX = if (offsetX < -maxSwipePx * 0.35f) -maxSwipePx else 0f }
                                 )
                                 .clickable {
-                                    if (offsetX < 0f) {
-                                        offsetX = 0f
-                                    } else {
+                                    if (offsetX < 0f) offsetX = 0f
+                                    else {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onCall(item.name, item.number)
                                     }
@@ -309,15 +293,11 @@ fun RecentsScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
-                            ContactPhotoOrMonogram(name = item.name, number = item.number, sizeDp = 36)
+                            CachedContactAvatar(name = item.name, number = item.number, sizeDp = 36, refreshKey = refreshTick)
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 val title = if (item.count > 1) "${item.name} (${item.count})" else item.name
-                                Text(
-                                    text = title,
-                                    color = if (isMissed) IOSRed else IOSWhite,
-                                    fontSize = 16.sp
-                                )
+                                Text(title, color = if (isMissed) IOSRed else textPrimary, fontSize = 16.sp)
                                 Text(
                                     text = when {
                                         blocked -> "Blocked • ${item.number}"
@@ -332,21 +312,74 @@ fun RecentsScreen(
                             Text(item.formattedTime, color = IOSGrayText, fontSize = 13.sp)
                             Spacer(modifier = Modifier.width(10.dp))
                             Icon(
-                                imageVector = Icons.Default.Info,
-                                contentDescription = "Contact Info",
+                                Icons.Default.Info,
+                                "Contact Info",
                                 tint = IOSBlue,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onOpenContactInfo(item.name, item.number)
-                                    }
+                                modifier = Modifier.size(22.dp).clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenContactInfo(item.name, item.number)
+                                }
                             )
                         }
                     }
-                    HorizontalDivider(color = IOSSurface)
+                    HorizontalDivider(color = dividerCol)
                 }
             }
         }
+    }
+
+    // Frosted-Glass Block Confirmation Warning Dialog
+    pendingBlock?.let { target ->
+        AlertDialog(
+            containerColor = if (isDark) Color(0xF01C1C1E) else Color.White,
+            onDismissRequest = { pendingBlock = null },
+            title = { Text("Block ${target.name}?", color = textPrimary) },
+            text = {
+                Text(
+                    "You will not receive phone calls from ${target.number}. You can unblock this number anytime in Settings or Contact Info.",
+                    color = IOSGrayText
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    IDialerStore.setBlocked(context, target.number, true)
+                    blockedSet = IDialerStore.getBlockedNumbers(context)
+                    pendingBlock = null
+                }) {
+                    Text("Block Contact", color = IOSRed, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBlock = null }) {
+                    Text("Cancel", color = IOSBlue)
+                }
+            }
+        )
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            containerColor = if (isDark) Color(0xF01C1C1E) else Color.White,
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Clear All Recents?", color = textPrimary) },
+            text = { Text("This will delete your recent call history from the phone.", color = IOSGrayText) },
+            confirmButton = {
+                TextButton(onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    runCatching { context.contentResolver.delete(CallLog.Calls.CONTENT_URI, null, null) }
+                    callLogs = emptyList()
+                    onMissedCountChanged(false)
+                    showClearConfirm = false
+                }) {
+                    Text("Clear All", color = IOSRed, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel", color = IOSBlue)
+                }
+            }
+        )
     }
 }
