@@ -3,50 +3,62 @@ package com.example.idialer.ui.screens
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.media.RingtoneManager
 import android.net.Uri
 import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubble
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.idialer.data.IDialerStore
-import com.example.idialer.ui.theme.IOSBlue
 import com.example.idialer.ui.theme.IOSGreen
 import com.example.idialer.ui.theme.IOSRed
+import com.example.idialer.ui.theme.IOSWhite
 
-private data class ContactDetails(
+private data class ExtraContactInfo(
     val birthday: String?,
+    val email: String?,
     val hasWhatsApp: Boolean
 )
 
-private fun loadExtraContactDetails(context: Context, number: String): ContactDetails {
+private fun loadExtraContactInfo(context: Context, number: String): ExtraContactInfo {
     var birthday: String? = null
+    var email: String? = null
     var hasWhatsApp = false
     runCatching {
         val lookupUri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
@@ -59,7 +71,6 @@ private fun loadExtraContactDetails(context: Context, number: String): ContactDe
         )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
 
         if (contactId != null) {
-            // Birthday
             birthday = context.contentResolver.query(
                 ContactsContract.Data.CONTENT_URI,
                 arrayOf(ContactsContract.CommonDataKinds.Event.START_DATE),
@@ -72,7 +83,14 @@ private fun loadExtraContactDetails(context: Context, number: String): ContactDe
                 null
             )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
 
-            // WhatsApp presence
+            email = context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+                arrayOf(ContactsContract.CommonDataKinds.Email.ADDRESS),
+                "${ContactsContract.CommonDataKinds.Email.CONTACT_ID} = ?",
+                arrayOf(contactId),
+                null
+            )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+
             hasWhatsApp = context.contentResolver.query(
                 ContactsContract.Data.CONTENT_URI,
                 arrayOf(ContactsContract.Data._ID),
@@ -82,7 +100,16 @@ private fun loadExtraContactDetails(context: Context, number: String): ContactDe
             )?.use { c -> c.moveToFirst() } ?: false
         }
     }
-    return ContactDetails(birthday, hasWhatsApp)
+    return ExtraContactInfo(birthday, email, hasWhatsApp)
+}
+
+private fun initialsOf(name: String): String {
+    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return when {
+        parts.isEmpty() -> "?"
+        parts.size == 1 -> parts[0].take(2).uppercase()
+        else -> "${parts.first().first()}${parts.last().first()}".uppercase()
+    }
 }
 
 @Composable
@@ -96,17 +123,22 @@ fun ContactInfoScreen(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
 
-    val bg = if (isDark) Color(0xFF0B0B0D) else Color(0xFFF2F2F7)
-    val cardBg = if (isDark) Color(0xFF1C1C1E) else Color.White
-    val primaryText = if (isDark) Color.White else Color(0xFF1C1C1E)
-    val secondaryText = if (isDark) Color(0xFF8E8E93) else Color(0xFF636366)
-    val borderCol = if (isDark) Color(0x26FFFFFF) else Color(0x18000000)
-
     var refresh by remember { mutableIntStateOf(0) }
     var blocked by remember(number, refresh) { mutableStateOf(IDialerStore.isBlocked(context, number)) }
+    var favorite by remember(number, refresh) { mutableStateOf(IDialerStore.isFavorite(context, number)) }
     var notes by remember(number) { mutableStateOf(IDialerStore.getNote(context, number)) }
     var ringtoneUriStr by remember(number, refresh) { mutableStateOf(IDialerStore.getContactRingtone(context, number)) }
-    val details = remember(number) { loadExtraContactDetails(context, number) }
+    val extra = remember(number) { loadExtraContactInfo(context, number) }
+
+    val posterBitmap = remember(number, refresh) {
+        IDialerStore.getContactPhoto(context, number)?.let { uriStr ->
+            runCatching {
+                context.contentResolver.openInputStream(Uri.parse(uriStr))?.use {
+                    BitmapFactory.decodeStream(it)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+    }
 
     val ringtoneTitle = remember(ringtoneUriStr) {
         ringtoneUriStr?.let {
@@ -133,192 +165,343 @@ fun ContactInfoScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bg)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onBack()
-            }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = IOSBlue)
-            }
-            Text("Contact Info", color = primaryText, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+    val ambientBg = Brush.verticalGradient(
+        colors = listOf(Color(0xFF666B82), Color(0xFF4A4166), Color(0xFF28223C), Color(0xFF191628))
+    )
+    val glassCardBg = Color(0xFF2D2745).copy(alpha = 0.62f)
+    val glassCardBorder = Brush.verticalGradient(
+        listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.06f))
+    )
+    val waCleanNumber = IDialerStore.normalizeNumber(number).removePrefix("+")
+
+    Box(modifier = Modifier.fillMaxSize().background(ambientBg)) {
+        if (posterBitmap != null) {
+            Image(
+                bitmap = posterBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().blur(36.dp)
+            )
+            Box(modifier = Modifier.fillMaxSize().background(Color(0x70151222)))
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-        key(refresh) {
-            ContactPhotoOrMonogram(name = name, number = number, sizeDp = 92)
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(name, color = primaryText, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text(number, color = secondaryText, fontSize = 15.sp)
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Quick Action Buttons (Call | Message | WhatsApp | Photo)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            InfoActionChip(Icons.Default.Call, "Call", IOSGreen, cardBg, borderCol, Modifier.weight(1f)) {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onCall(name, number)
-            }
-            InfoActionChip(Icons.Default.ChatBubble, "Message", IOSBlue, cardBg, borderCol, Modifier.weight(1f)) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number"))) }
-            }
-            InfoActionChip(Icons.Default.PhotoCamera, "Photo", IOSBlue, cardBg, borderCol, Modifier.weight(1f)) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                photoPicker.launch(arrayOf("image/*"))
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // WhatsApp & Birthday Info Card
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(cardBg)
-                .border(0.6.dp, borderCol, RoundedCornerShape(16.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Cake, "Birthday", tint = IOSBlue, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(10.dp))
-                Text("Birthday: ${details.birthday ?: "Not saved"}", color = primaryText, fontSize = 15.sp)
-            }
+            // Top bar: Back arrow + frosted "Edit" pill
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onBack()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = IOSWhite, modifier = Modifier.size(20.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .border(0.7.dp, Color.White.copy(alpha = 0.30f), CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            photoPicker.launch(arrayOf("image/*"))
+                        }
+                        .padding(horizontal = 18.dp, vertical = 7.dp)
+                ) {
+                    Text("Edit", color = IOSWhite, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Large Glass Monogram / Photo Avatar
+            Box(
+                modifier = Modifier
+                    .size(168.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(
+                        1.4.dp,
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.72f),
+                                Color.White.copy(alpha = 0.08f),
+                                Color.White.copy(alpha = 0.40f)
+                            )
+                        ),
+                        CircleShape
+                    )
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        photoPicker.launch(arrayOf("image/*"))
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (posterBitmap != null) {
+                    Image(
+                        bitmap = posterBitmap,
+                        contentDescription = name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(CircleShape)
+                    )
+                } else {
+                    Text(
+                        text = initialsOf(name),
+                        color = IOSWhite,
+                        fontSize = 68.sp,
+                        fontWeight = FontWeight.Light
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+            Text(name, color = IOSWhite, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // 4-Button Circular Action Row (Message | Call | Video | Mail)
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                ContactCircleAction(Icons.Default.ChatBubble, "Message", enabled = true) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number"))) }
+                }
+                ContactCircleAction(Icons.Default.Call, "Call", enabled = true) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onCall(name, number)
+                }
+                ContactCircleAction(Icons.Default.Videocam, "Video", enabled = true) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waCleanNumber")))
+                    }
+                }
+                ContactCircleAction(Icons.Default.Email, "Mail", enabled = extra.email != null) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    extra.email?.let { mail ->
+                        runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$mail"))) }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            // Mobile Number Card
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(glassCardBg)
+                    .border(0.7.dp, glassCardBorder, RoundedCornerShape(18.dp))
                     .clickable {
-                        val cleaned = IDialerStore.normalizeNumber(number).removePrefix("+")
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$cleaned")))
-                        }
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onCall(name, number)
                     }
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.ChatBubble, "WhatsApp", tint = IOSGreen, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("mobile", color = Color(0xFFD1D1E0), fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(number, color = IOSWhite, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+                Icon(Icons.Default.Call, "Call", tint = IOSWhite, modifier = Modifier.size(20.dp))
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // WhatsApp Section (Message | Voice Call | Video Call)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(glassCardBg)
+                    .border(0.7.dp, glassCardBorder, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 18.dp, vertical = 12.dp)
+            ) {
                 Text(
-                    text = if (details.hasWhatsApp) "Open WhatsApp Chat" else "Message on WhatsApp",
+                    text = if (extra.hasWhatsApp) "WhatsApp" else "WhatsApp (Quick Actions)",
                     color = IOSGreen,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    WhatsAppChip(Icons.Default.ChatBubble, "Message", Modifier.weight(1f)) {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waCleanNumber"))) }
+                    }
+                    WhatsAppChip(Icons.Default.Call, "Voice Call", Modifier.weight(1f)) {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waCleanNumber"))) }
+                    }
+                    WhatsAppChip(Icons.Default.Videocam, "Video Call", Modifier.weight(1f)) {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waCleanNumber"))) }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Notes Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 84.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(glassCardBg)
+                    .border(0.7.dp, glassCardBorder, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 18.dp, vertical = 12.dp)
+            ) {
+                Text("Notes", color = Color(0xFFD1D1E0), fontSize = 13.sp)
+                Spacer(modifier = Modifier.height(4.dp))
+                BasicTextField(
+                    value = notes,
+                    onValueChange = {
+                        notes = it
+                        IDialerStore.setNote(context, number, it)
+                    },
+                    textStyle = LocalTextStyle.current.copy(color = IOSWhite, fontSize = 15.sp),
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
-        }
 
-        Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-        // Custom Ringtone Selector Card
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(cardBg)
-                .border(0.6.dp, borderCol, RoundedCornerShape(16.dp))
-                .clickable {
-                    val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-                        putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_RINGTONE)
-                        putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Ringtone for $name")
-                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
-                        ringtoneUriStr?.let {
-                            putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(it))
-                        }
+            // Grouped Card: Share Contact | Add to Favourites
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(glassCardBg)
+                    .border(0.7.dp, glassCardBorder, RoundedCornerShape(18.dp))
+            ) {
+                GlassRowAction("Share Contact") {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "$name: $number")
                     }
-                    ringtonePicker.launch(intent)
+                    runCatching { context.startActivity(Intent.createChooser(send, "Share Contact")) }
                 }
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Default.MusicNote, "Ringtone", tint = IOSBlue, modifier = Modifier.size(22.dp))
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Custom Ringtone", color = primaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text(ringtoneTitle, color = secondaryText, fontSize = 13.sp)
-            }
-            Text("Change", color = IOSBlue, fontSize = 14.sp)
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Notes Card
-        OutlinedTextField(
-            value = notes,
-            onValueChange = {
-                notes = it
-                IDialerStore.setNote(context, number, it)
-            },
-            label = { Text("Notes", color = secondaryText) },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = primaryText,
-                unfocusedTextColor = primaryText,
-                focusedBorderColor = IOSBlue,
-                unfocusedBorderColor = borderCol
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(18.dp))
-
-        // Block / Unblock Button
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(cardBg)
-                .border(0.6.dp, borderCol, RoundedCornerShape(16.dp))
-                .clickable {
+                HorizontalDivider(color = Color.White.copy(alpha = 0.12f), modifier = Modifier.padding(horizontal = 18.dp))
+                GlassRowAction(if (favorite) "Remove from Favourites" else "Add to Favourites") {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    blocked = IDialerStore.toggleBlock(context, number)
+                    favorite = IDialerStore.toggleFavorite(context, number)
                 }
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Default.Block, "Block", tint = if (blocked) IOSGreen else IOSRed, modifier = Modifier.size(20.dp))
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = if (blocked) "Unblock Caller" else "Block Caller",
-                color = if (blocked) IOSGreen else IOSRed,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium
-            )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Ringtone Card
+            GlassRowAction(
+                label = "Ringtone  •  $ringtoneTitle",
+                cardBg = glassCardBg,
+                cardBorder = glassCardBorder
+            ) {
+                val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_RINGTONE)
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Ringtone for $name")
+                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                    ringtoneUriStr?.let { putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(it)) }
+                }
+                ringtonePicker.launch(intent)
+            }
+
+            if (extra.birthday != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                GlassRowAction("Birthday  •  ${extra.birthday}", cardBg = glassCardBg, cardBorder = glassCardBorder) {}
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            GlassRowAction("Add as Downtime Contact", cardBg = glassCardBg, cardBorder = glassCardBorder) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            GlassRowAction("Share My Location", cardBg = glassCardBg, cardBorder = glassCardBorder) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q="))) }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            GlassRowAction(
+                label = if (blocked) "Unblock Contact" else "Block Contact",
+                textColor = if (blocked) IOSGreen else IOSRed,
+                cardBg = glassCardBg,
+                cardBorder = glassCardBorder
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                blocked = IDialerStore.toggleBlock(context, number)
+            }
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
 
 @Composable
-private fun InfoActionChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    tint: Color,
-    cardBg: Color,
-    borderCol: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
+private fun ContactCircleAction(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = if (enabled) 0.22f else 0.10f))
+            .clickable(enabled = enabled) { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, label, tint = if (enabled) IOSWhite else Color.White.copy(alpha = 0.4f), modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun WhatsAppChip(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(cardBg)
-            .border(0.6.dp, borderCol, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.10f))
             .clickable { onClick() }
-            .padding(vertical = 12.dp),
+            .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(icon, label, tint = tint, modifier = Modifier.size(22.dp))
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(label, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Icon(icon, label, tint = IOSGreen, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(label, color = IOSWhite, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun GlassRowAction(
+    label: String,
+    textColor: Color = IOSWhite,
+    cardBg: Color? = null,
+    cardBorder: Brush? = null,
+    onClick: () -> Unit
+) {
+    val mod = if (cardBg != null && cardBorder != null) {
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(cardBg)
+            .border(0.7.dp, cardBorder, RoundedCornerShape(18.dp))
+    } else {
+        Modifier.fillMaxWidth()
+    }
+    Box(
+        modifier = mod
+            .clickable { onClick() }
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Text(label, color = textColor, fontSize = 15.sp)
     }
 }
