@@ -22,6 +22,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,7 +31,8 @@ import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,10 +45,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.idialer.data.IDialerStore
+import com.example.idialer.data.ThemeMode
+import com.example.idialer.ui.screens.ContactInfoScreen
 import com.example.idialer.ui.screens.ContactsScreen
 import com.example.idialer.ui.screens.InCallScreen
 import com.example.idialer.ui.screens.KeypadScreen
 import com.example.idialer.ui.screens.RecentsScreen
+import com.example.idialer.ui.screens.SettingsScreen
 import com.example.idialer.ui.theme.*
 
 private enum class DialerTab(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
@@ -66,7 +71,6 @@ class MainActivity : ComponentActivity() {
     private val incomingCallState = mutableStateOf<ActiveCallState?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Draw Liquid Glass gradients cleanly behind the OnePlus status & navigation bars
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -100,16 +104,26 @@ class MainActivity : ComponentActivity() {
         handleCallIntent(intent)
 
         setContent {
+            val context = this
+            val systemDark = isSystemInDarkTheme()
+            var themeMode by remember { mutableStateOf(IDialerStore.getThemeMode(context)) }
+            val isDark = when (themeMode) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                ThemeMode.SYSTEM -> systemDark
+            }
+
             IDialerTheme {
                 val haptic = LocalHapticFeedback.current
                 var currentTab by remember { mutableStateOf(DialerTab.Keypad) }
                 var activeCall by incomingCallState
-                var glassIntensity by remember { mutableFloatStateOf(IDialerStore.getGlassIntensity(this)) }
+                var glassIntensity by remember { mutableFloatStateOf(IDialerStore.getGlassIntensity(context)) }
                 var showSettings by remember { mutableStateOf(false) }
+                var infoTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
                 val call = activeCall
-                if (call != null) {
-                    InCallScreen(
+                when {
+                    call != null -> InCallScreen(
                         callerName = call.name,
                         callerNumber = call.number,
                         isIncoming = call.isIncoming,
@@ -120,137 +134,141 @@ class MainActivity : ComponentActivity() {
                         },
                         onEndCall = { activeCall = null }
                     )
-                } else {
-                    Box(modifier = Modifier.fillMaxSize().background(IOSBlack)) {
-                        AnimatedContent(
-                            targetState = currentTab,
-                            transitionSpec = {
-                                val forward = targetState.ordinal >= initialState.ordinal
-                                (fadeIn() + slideInHorizontally { if (forward) it / 6 else -it / 6 }) togetherWith
-                                    (fadeOut() + slideOutHorizontally { if (forward) -it / 6 else it / 6 })
+                    showSettings -> SettingsScreen(
+                        isDark = isDark,
+                        themeMode = themeMode,
+                        glassIntensity = glassIntensity,
+                        onThemeModeChange = {
+                            themeMode = it
+                            IDialerStore.setThemeMode(context, it)
+                        },
+                        onGlassIntensityChange = {
+                            glassIntensity = it
+                            IDialerStore.setGlassIntensity(context, it)
+                        },
+                        onBack = { showSettings = false }
+                    )
+                    infoTarget != null -> {
+                        val (tName, tNum) = infoTarget!!
+                        ContactInfoScreen(
+                            name = tName,
+                            number = tNum,
+                            isDark = isDark,
+                            onCall = { n, num ->
+                                infoTarget = null
+                                placeRealCall(n, num)
                             },
-                            label = "tab_transition"
-                        ) { tab ->
-                            when (tab) {
-                                DialerTab.Keypad -> KeypadScreen(
-                                    glassIntensity = glassIntensity,
-                                    onPlaceCall = { num ->
-                                        placeRealCall(
-                                            IDialerStore.lookupContactName(this@MainActivity, num) ?: num,
-                                            num
-                                        )
-                                    }
-                                )
-                                DialerTab.Recents -> RecentsScreen(
-                                    glassIntensity = glassIntensity,
-                                    onCall = { name, num -> placeRealCall(name, num) },
-                                    onSimulateIncoming = { name, num ->
-                                        activeCall = ActiveCallState(name, num, isIncoming = true)
-                                    }
-                                )
-                                DialerTab.Contacts -> ContactsScreen(
-                                    onCall = { name, num -> placeRealCall(name, num) }
-                                )
-                            }
-                        }
-
-                        // Subtle Glass Settings button in top-right (status-bar aware)
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .statusBarsPadding()
-                                .padding(top = 12.dp, end = 16.dp)
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.14f * glassIntensity))
-                                .border(0.7.dp, Color.White.copy(alpha = 0.25f * glassIntensity), CircleShape)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showSettings = true
+                            onBack = { infoTarget = null }
+                        )
+                    }
+                    else -> {
+                        val rootBg = if (isDark) IOSBlack else Color(0xFFF2F2F7)
+                        Box(modifier = Modifier.fillMaxSize().background(rootBg)) {
+                            AnimatedContent(
+                                targetState = currentTab,
+                                transitionSpec = {
+                                    val forward = targetState.ordinal >= initialState.ordinal
+                                    (fadeIn() + slideInHorizontally { if (forward) it / 6 else -it / 6 }) togetherWith
+                                        (fadeOut() + slideOutHorizontally { if (forward) -it / 6 else it / 6 })
                                 },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Tune, "Glass Settings", tint = IOSWhite, modifier = Modifier.size(18.dp))
-                        }
-
-                        // Floating Frosted-Glass Bottom Navigation Pill hovering over content
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(horizontal = 24.dp, vertical = 18.dp)
-                                .fillMaxWidth()
-                                .height(64.dp)
-                                .clip(RoundedCornerShape(32.dp))
-                                .background(Color(0xFF1C1C1E).copy(alpha = (0.45f + 0.42f * glassIntensity).coerceIn(0.4f, 0.9f)))
-                                .border(
-                                    0.8.dp,
-                                    Color.White.copy(alpha = (0.18f + 0.22f * glassIntensity).coerceIn(0.1f, 0.45f)),
-                                    RoundedCornerShape(32.dp)
-                                )
-                                .padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            DialerTab.entries.forEach { tab ->
-                                val selected = currentTab == tab
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(24.dp))
-                                        .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
-                                        .clickable {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            currentTab = tab
+                                label = "tab_transition"
+                            ) { tab ->
+                                when (tab) {
+                                    DialerTab.Keypad -> KeypadScreen(
+                                        glassIntensity = glassIntensity,
+                                        onPlaceCall = { num ->
+                                            placeRealCall(
+                                                IDialerStore.lookupContactName(context, num) ?: num,
+                                                num
+                                            )
                                         }
-                                        .padding(vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Icon(
-                                        tab.icon,
-                                        tab.label,
-                                        tint = if (selected) IOSBlue else IOSGrayText,
-                                        modifier = Modifier.size(22.dp)
                                     )
-                                    Text(
-                                        tab.label,
-                                        color = if (selected) IOSBlue else IOSGrayText,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    DialerTab.Recents -> RecentsScreen(
+                                        glassIntensity = glassIntensity,
+                                        onCall = { name, num -> placeRealCall(name, num) },
+                                        onOpenContactInfo = { name, num -> infoTarget = name to num }
+                                    )
+                                    DialerTab.Contacts -> ContactsScreen(
+                                        onCall = { name, num -> placeRealCall(name, num) }
                                     )
                                 }
                             }
-                        }
 
-                        if (showSettings) {
-                            AlertDialog(
-                                containerColor = IOSSurface,
-                                onDismissRequest = { showSettings = false },
-                                title = { Text("Appearance & Glass", color = IOSWhite) },
-                                text = {
-                                    Column {
+                            // Top-right Settings Gear Button
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .statusBarsPadding()
+                                    .padding(top = 12.dp, end = 16.dp)
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background((if (isDark) Color.White else Color.Black).copy(alpha = 0.14f * glassIntensity))
+                                    .border(0.7.dp, Color.White.copy(alpha = 0.25f * glassIntensity), CircleShape)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showSettings = true
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Tune,
+                                    "Settings",
+                                    tint = if (isDark) IOSWhite else Color.Black,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            // Floating Frosted-Glass Bottom Navigation Pill
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 24.dp, vertical = 18.dp)
+                                    .fillMaxWidth()
+                                    .height(64.dp)
+                                    .clip(RoundedCornerShape(32.dp))
+                                    .background(
+                                        (if (isDark) Color(0xFF1C1C1E) else Color.White)
+                                            .copy(alpha = (0.45f + 0.42f * glassIntensity).coerceIn(0.4f, 0.92f))
+                                    )
+                                    .border(
+                                        0.8.dp,
+                                        Color.White.copy(alpha = (0.18f + 0.22f * glassIntensity).coerceIn(0.1f, 0.45f)),
+                                        RoundedCornerShape(32.dp)
+                                    )
+                                    .padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                DialerTab.entries.forEach { tab ->
+                                    val selected = currentTab == tab
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(24.dp))
+                                            .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                currentTab = tab
+                                            }
+                                            .padding(vertical = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(
+                                            tab.icon,
+                                            tab.label,
+                                            tint = if (selected) IOSBlue else IOSGrayText,
+                                            modifier = Modifier.size(22.dp)
+                                        )
                                         Text(
-                                            "Frosted Glass Intensity: ${(glassIntensity * 100).toInt()}%",
-                                            color = IOSWhite,
-                                            fontSize = 14.sp
+                                            tab.label,
+                                            color = if (selected) IOSBlue else IOSGrayText,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                         )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Slider(
-                                            value = glassIntensity,
-                                            onValueChange = {
-                                                glassIntensity = it
-                                                IDialerStore.setGlassIntensity(this@MainActivity, it)
-                                            },
-                                            valueRange = 0.15f..1.0f
-                                        )
-                                    }
-                                },
-                                confirmButton = {
-                                    TextButton(onClick = { showSettings = false }) {
-                                        Text("Done", color = IOSBlue)
                                     }
                                 }
-                            )
+                            }
                         }
                     }
                 }
