@@ -1,6 +1,8 @@
 package com.example.idialer.ui.screens
 
 import android.content.Intent
+import android.net.Uri
+import android.telecom.VideoProfile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -10,8 +12,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VolumeUp
@@ -21,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -28,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.idialer.service.ActiveCallHolder
 import com.example.idialer.ui.components.MonogramAvatar
 import com.example.idialer.ui.theme.*
 import kotlin.math.roundToInt
@@ -48,26 +54,26 @@ fun InCallScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(IOSBlack)
-            .padding(horizontal = 28.dp, vertical = 48.dp),
+            .background(Color(0xFF1F1D21))
+            .padding(horizontal = 32.dp, vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(modifier = Modifier.height(24.dp))
-            MonogramAvatar(name = callerName, size = 88.dp)
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(32.dp))
+            MonogramAvatar(name = callerName, size = 84.dp)
+            Spacer(modifier = Modifier.height(18.dp))
             Text(
                 text = callerName,
                 color = IOSWhite,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Normal
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = if (!answered) "Incoming call • $callerNumber" else "00:12 • Active",
-                color = IOSGrayText,
-                fontSize = 16.sp
+                text = if (!answered) callerNumber else "00:12 • Active",
+                color = Color(0xFFD1D1D6),
+                fontSize = 17.sp
             )
 
             if (answered && aiTranslateOn) {
@@ -77,8 +83,7 @@ fun InCallScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(IOSSurface)
-                        .padding(14.dp),
-                    horizontalAlignment = Alignment.Start
+                        .padding(14.dp)
                 ) {
                     Text(
                         text = "AI Call Translate (Live)",
@@ -109,7 +114,64 @@ fun InCallScreen(
         }
 
         if (!answered) {
-            SlideToAnswerBar(onAnswered = { answered = true })
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable { }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Alarm,
+                            contentDescription = "Remind Me",
+                            tint = IOSWhite,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Remind Me",
+                            color = IOSWhite,
+                            fontSize = 14.sp
+                        )
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable {
+                            val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$callerNumber"))
+                            runCatching { context.startActivity(smsIntent) }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ChatBubble,
+                            contentDescription = "Message",
+                            tint = IOSWhite,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Message",
+                            color = IOSWhite,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(36.dp))
+
+                SlideToAnswerBar(
+                    onAnswered = {
+                        ActiveCallHolder.currentCall?.answer(VideoProfile.STATE_AUDIO_ONLY)
+                        answered = true
+                    }
+                )
+            }
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(
@@ -141,7 +203,10 @@ fun InCallScreen(
                         .size(74.dp)
                         .clip(CircleShape)
                         .background(IOSRed)
-                        .clickable { onEndCall() },
+                        .clickable {
+                            ActiveCallHolder.currentCall?.disconnect()
+                            onEndCall()
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -197,23 +262,26 @@ private fun SlideToAnswerBar(onAnswered: () -> Unit) {
             .fillMaxWidth()
             .height(76.dp)
             .clip(CircleShape)
-            .background(IOSSurface)
+            .background(Color(0xB8C7C5C8))
             .onSizeChanged { trackWidthPx = it.width.toFloat() }
             .padding(6.dp),
         contentAlignment = Alignment.CenterStart
     ) {
         Text(
             text = "slide to answer",
-            color = IOSGrayText,
-            fontSize = 18.sp,
-            modifier = Modifier.align(Alignment.Center)
+            color = Color(0xFF1C1C1E),
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Normal,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(start = 32.dp)
         )
         Box(
             modifier = Modifier
                 .offset { IntOffset(offsetX.roundToInt(), 0) }
                 .size(64.dp)
                 .clip(CircleShape)
-                .background(IOSGreen)
+                .background(IOSWhite)
                 .draggable(
                     orientation = Orientation.Horizontal,
                     state = rememberDraggableState { delta ->
@@ -232,8 +300,8 @@ private fun SlideToAnswerBar(onAnswered: () -> Unit) {
             Icon(
                 imageVector = Icons.Default.Call,
                 contentDescription = "Answer",
-                tint = IOSWhite,
-                modifier = Modifier.size(28.dp)
+                tint = Color(0xFF32D74B),
+                modifier = Modifier.size(30.dp)
             )
         }
     }
