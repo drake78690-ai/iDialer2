@@ -21,6 +21,7 @@ enum class ThemeMode(val key: String, val label: String) {
 object IDialerStore {
     private const val PREFS = "idialer_prefs"
     private const val KEY_BLOCKED = "blocked_numbers"
+    private const val KEY_FAVORITES = "favorite_numbers"
     private const val KEY_GLASS = "glass_intensity"
     private const val KEY_THEME = "theme_mode"
     private const val KEY_PHOTO_PREFIX = "contact_photo_"
@@ -57,6 +58,33 @@ object IDialerStore {
         }
         prefs(context).edit().putStringSet(KEY_BLOCKED, current).apply()
         return nowBlocked
+    }
+
+    fun getFavorites(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_FAVORITES, emptySet())?.toSet() ?: emptySet()
+
+    fun isFavorite(context: Context, number: String): Boolean {
+        val norm = normalizeNumber(number)
+        if (norm.isEmpty()) return false
+        return getFavorites(context).any {
+            val f = normalizeNumber(it)
+            f.isNotEmpty() && (norm == f || (f.length >= 10 && norm.endsWith(f.takeLast(10))))
+        }
+    }
+
+    fun toggleFavorite(context: Context, number: String): Boolean {
+        val norm = normalizeNumber(number)
+        if (norm.isEmpty()) return false
+        val current = getFavorites(context).toMutableSet()
+        val nowFav = if (current.contains(norm)) {
+            current.remove(norm)
+            false
+        } else {
+            current.add(norm)
+            true
+        }
+        prefs(context).edit().putStringSet(KEY_FAVORITES, current).apply()
+        return nowFav
     }
 
     fun getGlassIntensity(context: Context): Float =
