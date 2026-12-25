@@ -138,7 +138,6 @@ fun RecentsScreen(
     ) {
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Top Bar: All / Missed segmented toggle + Test Incoming button
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -233,11 +232,24 @@ fun RecentsScreen(
                                 fontWeight = FontWeight.Normal
                             )
                             Text(
-                             text = when {
-                                 isMissed -> "Missed • ${item.number}"
-                                 isOutgoing -> "Outgoing • ${item.number}"
-                                 else -> "Incoming • ${item.number}"
-                             },
-                             color = IOSGrayText,
-                             fontSize = 13.sp
-                         )
+                                text = when {
+                                    isMissed -> "Missed • ${item.number}"
+                                    isOutgoing -> "Outgoing • ${item.number}"
+                                    else -> "Incoming • ${item.number}"
+                                },
+                                color = IOSGrayText,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Text(
+                            text = item.formattedTime,
+                            color = IOSGrayText,
+                            fontSize = 14.sp
+                        )
+                    }
+                    HorizontalDivider(color = IOSSurface)
+                }
+            }
+        }
+    }
+}
