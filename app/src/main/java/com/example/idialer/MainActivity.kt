@@ -2,8 +2,12 @@ package com.example.idialer
 
 import android.Manifest
 import android.app.role.RoleManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.telecom.TelecomManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -15,6 +19,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import com.example.idialer.ui.screens.ContactsScreen
 import com.example.idialer.ui.screens.InCallScreen
 import com.example.idialer.ui.screens.KeypadScreen
@@ -34,10 +39,13 @@ private data class ActiveCallState(
 )
 
 class MainActivity : ComponentActivity() {
+
+    private val incomingCallState = mutableStateOf<ActiveCallState?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // 1. Ask for all required phone/contacts/call-log permissions
+        // 1. Request required phone/contacts/call-log permissions
         val permissions = mutableListOf(
             Manifest.permission.CALL_PHONE,
             Manifest.permission.READ_CONTACTS,
@@ -66,11 +74,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        handleCallIntent(intent)
+
         // 3. Load the app UI
         setContent {
             IDialerTheme {
                 var currentTab by remember { mutableStateOf(DialerTab.Keypad) }
-                var activeCall by remember { mutableStateOf<ActiveCallState?>(null) }
+                var activeCall by incomingCallState
 
                 val call = activeCall
                 if (call != null) {
@@ -107,12 +117,12 @@ class MainActivity : ComponentActivity() {
                             when (currentTab) {
                                 DialerTab.Keypad -> KeypadScreen(
                                     onPlaceCall = { num ->
-                                        activeCall = ActiveCallState(num, num, isIncoming = false)
+                                        placeRealCall(num, num)
                                     }
                                 )
                                 DialerTab.Recents -> RecentsScreen(
                                     onCall = { name, num ->
-                                        activeCall = ActiveCallState(name, num, isIncoming = false)
+                                        placeRealCall(name, num)
                                     },
                                     onSimulateIncoming = { name, num ->
                                         activeCall = ActiveCallState(name, num, isIncoming = true)
@@ -120,7 +130,7 @@ class MainActivity : ComponentActivity() {
                                 )
                                 DialerTab.Contacts -> ContactsScreen(
                                     onCall = { name, num ->
-                                        activeCall = ActiveCallState(name, num, isIncoming = false)
+                                        placeRealCall(name, num)
                                     }
                                 )
                             }
@@ -128,6 +138,51 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleCallIntent(intent)
+    }
+
+    private fun handleCallIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra("show_call_screen", false) == true) {
+            val number = intent.getStringExtra("caller_number") ?: "Unknown"
+            val isIncoming = intent.getBooleanExtra("is_incoming", false)
+            incomingCallState.value = ActiveCallState(
+                name = number,
+                number = number,
+                isIncoming = isIncoming
+            )
+        }
+    }
+
+    private fun placeRealCall(name: String, rawNumber: String) {
+        val number = rawNumber.trim()
+        if (number.isEmpty()) return
+
+        val hasCallPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CALL_PHONE
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasCallPermission) {
+            requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), 101)
+            return
+        }
+
+        val uri = Uri.fromParts("tel", number, null)
+        val telecomManager = getSystemService(TelecomManager::class.java)
+        try {
+            if (telecomManager != null) {
+                telecomManager.placeCall(uri, Bundle())
+                incomingCallState.value = ActiveCallState(name, number, isIncoming = false)
+            } else {
+                startActivity(Intent(Intent.ACTION_CALL, uri))
+            }
+        } catch (_: SecurityException) {
+            startActivity(Intent(Intent.ACTION_CALL, uri))
         }
     }
 }
