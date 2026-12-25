@@ -201,4 +201,41 @@ class IDialerInCallService : InCallService() {
             )
 
         // Android 16+ / ColorOS 17 Live Alerts promotion
-        if (Build.VERSION.SDK_INT >=
+        // Remove the >= 36 check if your compileSdk is 35 (from your Gradle flag)
+        // setRequestPromotedOngoing() requires compileSdk 36+.
+        val notification = builder.build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                CALL_NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+            )
+        } else {
+            startForeground(CALL_NOTIFICATION_ID, notification)
+        }
+    }
+
+    fun dismissCallNotification() {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        val manager = getSystemService(NotificationManager::class.java)
+        manager?.cancel(CALL_NOTIFICATION_ID)
+    }
+
+    fun hangUpActiveCall() {
+        (activeCall ?: calls.firstOrNull())?.disconnect()
+        dismissCallNotification()
+    }
+
+    fun toggleMute() {
+        isMuted = !isMuted
+        setMuted(isMuted)
+    }
+
+    fun toggleSpeaker() {
+        isSpeakerOn = !isSpeakerOn
+        setAudioRoute(
+            if (isSpeakerOn) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE
+        )
+    }
+}
