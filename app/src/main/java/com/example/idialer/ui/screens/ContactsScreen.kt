@@ -12,7 +12,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
@@ -21,10 +20,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,7 +69,6 @@ private fun loadDeviceContacts(context: Context): List<DeviceContact> {
     val cursor = context.contentResolver.query(
         ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
         arrayOf(
-            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.NUMBER
         ),
@@ -75,11 +78,9 @@ private fun loadDeviceContacts(context: Context): List<DeviceContact> {
     )
 
     cursor?.use {
-        val idIdx = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
         val nameIdx = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
         val numIdx = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
         while (it.moveToNext()) {
-            val id = it.getString(idIdx).orEmpty()
             val name = it.getString(nameIdx)?.trim().orEmpty().ifEmpty { "Unknown" }
             val number = it.getString(numIdx)?.trim().orEmpty()
             val key = "$name|${IDialerStore.normalizeNumber(number)}"
@@ -109,9 +110,7 @@ fun ContactPhotoOrMonogram(name: String, number: String, sizeDp: Int) {
             bitmap = bitmap,
             contentDescription = name,
             contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(sizeDp.dp)
-                .clip(CircleShape)
+            modifier = Modifier.size(sizeDp.dp).clip(CircleShape)
         )
     } else {
         MonogramAvatar(name = name, size = sizeDp.dp)
@@ -133,16 +132,11 @@ fun ContactsScreen(
     var selectedForPhoto by remember { mutableStateOf<DeviceContact?>(null) }
     var photoRefresh by remember { mutableIntStateOf(0) }
 
-    val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         val target = selectedForPhoto
         if (uri != null && target != null) {
             runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             IDialerStore.setContactPhoto(context, target.number, uri)
             photoRefresh++
@@ -162,6 +156,10 @@ fun ContactsScreen(
         }
     }
 
+    val favorites = remember(filtered, photoRefresh) {
+        filtered.filter { IDialerStore.isFavorite(context, it.number) }
+    }
+
     val grouped = remember(filtered) {
         filtered.groupBy {
             val ch = it.name.firstOrNull()?.uppercaseChar() ?: '#'
@@ -169,13 +167,12 @@ fun ContactsScreen(
         }.toSortedMap()
     }
 
-    // Map each letter to its LazyColumn item index for instant A–Z scrubbing
-    val letterIndexMap = remember(grouped) {
+    val letterIndexMap = remember(grouped, favorites) {
         val map = mutableMapOf<Char, Int>()
-        var idx = 0
+        var idx = if (favorites.isNotEmpty()) 1 + favorites.size else 0
         grouped.forEach { (letter, list) ->
             map[letter] = idx
-            idx += 1 + list.size // 1 stickyHeader + items
+            idx += 1 + list.size
         }
         map
     }
@@ -187,7 +184,7 @@ fun ContactsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(IOSBlack)
+            .background(Color.Black)
             .statusBarsPadding()
     ) {
         Column(
@@ -195,15 +192,9 @@ fun ContactsScreen(
                 .fillMaxSize()
                 .padding(start = 16.dp, end = 28.dp, top = 16.dp)
         ) {
-            Text(
-                text = "Contacts",
-                color = IOSWhite,
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Text("Contacts", color = IOSWhite, fontSize = 32.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Frosted Search Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -214,7 +205,7 @@ fun ContactsScreen(
             ) {
                 Icon(Icons.Default.Search, contentDescription = null, tint = IOSGrayText, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                androidx.compose.foundation.text.BasicTextField(
+                BasicTextField(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
@@ -233,68 +224,55 @@ fun ContactsScreen(
                     Text("No contacts found.", color = IOSGrayText, fontSize = 14.sp)
                 }
             } else {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(bottom = 110.dp)
-                ) {
+                LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 110.dp)) {
+                    // Pinned Favourites section at the top of Contacts
+                    if (favorites.isNotEmpty()) {
+                        stickyHeader(key = "header_fav") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xE6000000))
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Star, null, tint = Color(0xFFFFD60A), modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("FAVOURITES", color = Color(0xFFFFD60A), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        items(favorites, key = { "fav_${it.id}_$photoRefresh" }) { contact ->
+                            ContactRow(
+                                contact = contact,
+                                onCall = { onCall(contact.name, contact.number) },
+                                onPickPhoto = {
+                                    selectedForPhoto = contact
+                                    imagePicker.launch(arrayOf("image/*"))
+                                }
+                            )
+                            HorizontalDivider(color = IOSSurface)
+                        }
+                    }
+
                     grouped.forEach { (letter, sectionItems) ->
                         stickyHeader(key = "header_$letter") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(Color(0xE60B0B0D))
+                                    .background(Color(0xE6000000))
                                     .padding(vertical = 4.dp)
                             ) {
-                                Text(
-                                    text = letter.toString(),
-                                    color = IOSGrayText,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Text(letter.toString(), color = IOSGrayText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                         items(sectionItems, key = { "${it.id}_$photoRefresh" }) { contact ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onCall(contact.name, contact.number)
-                                    }
-                                    .padding(vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                ContactPhotoOrMonogram(
-                                    name = contact.name,
-                                    number = contact.number,
-                                    sizeDp = 40
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(contact.name, color = IOSWhite, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                                    Text(contact.number, color = IOSGrayText, fontSize = 12.sp)
+                            ContactRow(
+                                contact = contact,
+                                onCall = { onCall(contact.name, contact.number) },
+                                onPickPhoto = {
+                                    selectedForPhoto = contact
+                                    imagePicker.launch(arrayOf("image/*"))
                                 }
-                                // Set / Change Contact Poster Photo button
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.08f))
-                                        .clickable {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            selectedForPhoto = contact
-                                            imagePicker.launch(arrayOf("image/*"))
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PhotoCamera,
-                                        contentDescription = "Change Photo",
-                                        tint = IOSBlue,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
+                            )
                             HorizontalDivider(color = IOSSurface)
                         }
                     }
@@ -343,6 +321,45 @@ fun ContactsScreen(
                     }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ContactRow(
+    contact: DeviceContact,
+    onCall: () -> Unit,
+    onPickPhoto: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onCall()
+            }
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ContactPhotoOrMonogram(name = contact.name, number = contact.number, sizeDp = 40)
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(contact.name, color = IOSWhite, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(contact.number, color = IOSGrayText, fontSize = 12.sp)
+        }
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.08f))
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onPickPhoto()
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.PhotoCamera, "Change Photo", tint = IOSBlue, modifier = Modifier.size(16.dp))
         }
     }
 }
